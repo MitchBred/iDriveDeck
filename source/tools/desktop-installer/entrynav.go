@@ -66,7 +66,7 @@ func selectEntryRelease(r remoteRunner) (string, string, error) {
 	}
 	app, err := r.run("cat /opt/hmi/lib/libAppFramework.A.so", nil, 8<<20)
 	if err != nil || len(app) == 0 {
-		return "", "", errors.New("Could not read the EntryNav2 app framework over SSH.")
+		return "", "", errors.New("Could not read the EntryNav2 app framework over SSH. The older EntryNav isn't supported.")
 	}
 	core, err := r.run("cat /opt/hmi/lib/libCoreFramework.A.so", nil, 8<<20)
 	if err != nil || len(core) == 0 {
@@ -92,7 +92,7 @@ func selectEntryRelease(r remoteRunner) (string, string, error) {
 
 func entryNav(r remoteRunner, in request, selected []entryMenu, kernel []byte) (outcome, error) {
 	if !strings.HasPrefix(string(kernel), "Linux ") || !strings.Contains(string(kernel), "arm") {
-		return outcome{}, errors.New("EntryNav2 requires an ARM Linux head unit.")
+		return outcome{}, errors.New(wrongHeadUnit(kernel, true))
 	}
 	if in.Uninstall {
 		var completed []string
