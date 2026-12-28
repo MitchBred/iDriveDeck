@@ -13,7 +13,8 @@ PYTHON ?= python3
 SHELLCHECK ?= shellcheck
 CFLAGS ?= -O2 -std=c99 -Wall -Wextra -Werror
 CORE = src/gauge_core.c
-HEADERS = src/gauge_core.h src/drive_frame.h src/diagnostic_lease.h
+HEADERS = src/gauge_core.h src/drive_frame.h src/diagnostic_lease.h src/ports/dme_signal_table.h \
+          src/ports/egs_signal_table.h src/ports/egs_state.h src/ports/f150_table.h
 BM3 = src/bm3.c src/bm3.h src/bm3_profiles.h
 .PHONY: assets check syntax lint generated test arm clean
 
@@ -73,6 +74,7 @@ test: build/test-cds-fallback build/boostdeck-collector build/shift-deck build/b
 	./build/test-core
 	./build/test-bm3
 	$(PYTHON) -B tests/test_transport.py
+	$(PYTHON) -B tests/test_f56.py
 	$(PYTHON) -B tests/test_drive_apps.py
 	$(PYTHON) -B tests/test_bm3_worker.py
 	$(PYTHON) -B tests/test_mhd_worker.py
@@ -183,6 +185,7 @@ $(eval $(call port-worker,xdrive-control,xdrive_control_worker.c))
 $(eval $(call port-worker,mgflasher,mg_flasher_worker.c))
 
 arm: build-arm/libWarmDeck.so build-arm/libLaunchDeck.so build-arm/libHybridDeck.so build-arm/libRoadJet.so build-arm/libBEAMer.so build-arm/libXDriveControl.so build-arm/libMgFlasher.so build-arm/warmdeck-collector build-arm/launch-drive-worker build-arm/hybriddeck-collector build-arm/road-jet build-arm/beamer build-arm/xdrive-control build-arm/mgflasher
+test: build/warmdeck-collector
 port-workers: build/warmdeck-collector build/launch-drive-worker build/hybriddeck-collector build/road-jet build/beamer build/xdrive-control build/mgflasher
 port-syntax:
 	for f in $(PORT_DIR)/plugins/*.cpp; do $(CXX) -std=gnu++98 -Wall -Wextra -Werror -fsyntax-only $(PORT_INCLUDES) "$$f" || exit 1; done

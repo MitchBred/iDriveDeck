@@ -174,6 +174,7 @@ test: check-reap build/xdrive-control build/boost-deck build/shift-deck build/mh
 	./build/test-core-locale
 	./build/test-f150
 	./build/test-egs-state
+	$(PYTHON) -B ../entrynav/tools/sync_xdrive.py --check
 	./build/test-most
 	./build/test-diag-link
 	$(PYTHON) -B tests/test_udp_ports.py

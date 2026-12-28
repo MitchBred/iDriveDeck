@@ -924,32 +924,183 @@ int main(int argc, char **argv) {
     return check(host, port ? port : 6801);
 }
 #else
+#include "ports/dme_signal_table.h"
+#include "ports/egs_state.h"
+
 static int trace_reads = 0;
 static void pause_ms(int ms) { while (running && poll(0, 0, ms) < 0 && errno == EINTR) {} }
 
-static int read_did(int fd, unsigned ecu, unsigned did, double *value) {
-    unsigned char request[]={0x22,(unsigned char)(did>>8),(unsigned char)did};
-    unsigned char prefix[]={0x62,request[1],request[2]};
-    unsigned char reply[4094];
-    unsigned negative, i;
-    int n=exchange(fd,ecu,request,3,prefix,3,reply,sizeof reply,500,&negative);
+static void trace_reply(unsigned ecu, const char *kind, unsigned id, const unsigned char *data, unsigned size,
+                        int decoded, double value) {
+    unsigned i;
+    if (!trace_reads) return;
+    fprintf(stderr,"RAW mono_ms=%llu ecu=%02X %s=%0*X payload=",
+            (unsigned long long)bd_mono_ms(),ecu,kind,!strcmp(kind,"pid") ? 2 : 4,id);
+    for (i=0;i<size;++i) fprintf(stderr,"%02X",data[i]);
+    if (decoded) fprintf(stderr," decoded=%.6f\n",value);
+    else fprintf(stderr," unavailable%s\n",id==0x4a49 && size==2 && data[0]==255 && data[1]==255 ?
+                 " reason=ambiguous-FFFF" : " reason=invalid-or-out-of-range");
+}
+
+/* The readings, by their place in dids[] (main). DIDs are the Gen 1 B58's; a car whose engine computer has a row in
+ * dme_signal_table.h is read with that row instead. The PID gives the same reading in the same unit, or is 0. */
+enum { AMBIENT_SLOT, BOOST_SLOT, AFR_SLOT, TIMING_SLOT, IAT_SLOT, TRANS_SLOT, RAIL_SLOT, OIL_SLOT, COOLANT_SLOT, SLOTS };
+static const unsigned dids[SLOTS] = {0x4201,0x4205,0x5889,0x4a49,0x580f,0xda12,0x56d7,0x586f,0x4300};
+static const unsigned char pids[SLOTS] = {0x33,0x0b,0x24,0x0e,0x0f,0,0x23,0,0x05};
+
+/* What the engine computer said about itself. It stays true for the whole run, so an engine that is still asleep and a
+ * lost or "busy" reply settle nothing: a question is repeated until it is answered, or until an engine that is awake
+ * left it unanswered three times. */
+struct engine {
+    const struct dme_sgbd_row *row;  /* its own DIDs, or 0 for the B58's */
+    int identified;                  /* 22 F150 is not asked any more */
+    int unanswered, index_misses;    /* the last 22 F150 got no reply; times an engine that is awake gave no index */
+    uint64_t index_at;               /* after "busy": ask no sooner than this */
+    unsigned refused;                /* the DIDs it does not have, as bits by slot */
+    unsigned lists;                  /* the lists of standard PIDs that are read, or that it does not have */
+    uint32_t supported[2];           /* the standard PIDs 01-20 and 21-40 it lists, high bit first */
+    int awake, list_misses;          /* it replied since the last unanswered list; times that list went unanswered */
+    uint64_t list_at;                /* as index_at */
+};
+enum { ENGINE_TRIES = 3, ENGINE_BUSY_MS = 1000, PID_LISTS = 2, NO_REPLY = -1, BUSY = -2 };
+
+/* One list of standard PIDs: 01 00 or 01 20. Returns 1, 0 when the engine computer has none, NO_REPLY or BUSY. */
+static int read_list(int fd, unsigned list, uint32_t *pids_listed) {
+    const unsigned char pid=(unsigned char)(list*0x20), request[]={0x01,pid}, prefix[]={0x41,pid};
+    unsigned char reply[16];
+    unsigned negative;
+    const int n=exchange(fd,0x12,request,2,prefix,2,reply,sizeof reply,500,&negative);
+    if (n==-1) return NO_REPLY;
+    if (n==-2 && !uds_refused_for_good(negative)) return BUSY;
+    if (n!=6) return 0;
+    *pids_listed=((uint32_t)reply[2]<<24)|((uint32_t)reply[3]<<16)|((uint32_t)reply[4]<<8)|reply[5];
+    return 1;
+}
+
+/* Some engine computers stay silent on a PID they do not have, which holds up every other gauge, so only PIDs they
+ * list are requested. Reads the lists up to the one with this PID. Returns 1 when it is listed, 0 when not, -1 when
+ * nothing came back. */
+static int pid_listed(int fd, struct engine *e, unsigned pid) {
+    const unsigned list=(pid-1)/32;
+    while (e->lists<=list && bd_mono_ms()>=e->list_at) {
+        const int found=read_list(fd,e->lists,&e->supported[e->lists]);
+        if (found==NO_REPLY) {
+            if (e->awake && ++e->list_misses>=ENGINE_TRIES) e->lists=PID_LISTS;
+            e->awake=0;
+            return -1;
+        }
+        e->awake=1;
+        if (found==BUSY) e->list_at=bd_mono_ms()+ENGINE_BUSY_MS;
+        else {
+            e->list_misses=0;
+            /* The last bit of a list names the next one. */
+            e->lists=found && (e->supported[e->lists]&1) ? e->lists+1 : PID_LISTS;
+        }
+    }
+    return (e->supported[list] & (0x80000000u>>((pid-1)%32))) != 0;
+}
+
+/* Asks the engine computer for its index (22 F150). Returns 1 when the gauges can be read, 0 when not yet, -1 when
+ * nothing came back. A refused or unknown index keeps the B58 DIDs, with the PIDs behind them. */
+static int identify_engine(int fd, struct engine *e) {
+    const unsigned char request[]={0x22,0xF1,0x50}, prefix[]={0x62,0xF1,0x50};
+    unsigned char reply[16];
+    unsigned negative;
+    uint32_t ignored;
+    int n;
+    if (e->identified || bd_mono_ms()<e->index_at) return e->identified || e->index_misses>=ENGINE_TRIES;
+    /* Every engine computer that is awake answers 01 00. */
+    if (e->unanswered && read_list(fd,0,&ignored)==NO_REPLY) return -1;
+    n=exchange(fd,0x12,request,3,prefix,3,reply,sizeof reply,500,&negative);
+    if (n==-1) {
+        if (e->unanswered && ++e->index_misses>=ENGINE_TRIES) e->identified=1;
+        e->unanswered=1;
+        return -1;
+    }
+    e->unanswered=0;
+    if (n==-2 && !uds_refused_for_good(negative)) {
+        /* Keep asking. Meanwhile the B58 DIDs may be wrong for this engine, but blank gauges for good are no better. */
+        e->index_at=bd_mono_ms()+ENGINE_BUSY_MS;
+        if (e->index_misses<ENGINE_TRIES) ++e->index_misses;
+        return e->index_misses>=ENGINE_TRIES;
+    }
+    e->identified=1;
+    if (n>=6) e->row=dme_signal_row(f150_sgbd(0x12,
+        ((unsigned)reply[n-3]<<16)|((unsigned)reply[n-2]<<8)|reply[n-1]));
+    if (e->row) e->refused=0; /* those were B58 DIDs */
+    return 1;
+}
+
+/* The readers below return 1 decoded, 0 unavailable or refused, -1 link lost. */
+static int read_pid(int fd, unsigned pid, double *value) {
+    const unsigned char request[]={0x01,(unsigned char)pid}, prefix[]={0x41,(unsigned char)pid};
+    unsigned char reply[16];
+    unsigned negative;
     int decoded;
+    const int n=exchange(fd,0x12,request,2,prefix,2,reply,sizeof reply,500,&negative);
     if (n==-2) {
-        fprintf(stderr,"ECU %02X DID %04X NRC %02X\n",ecu,did,negative);
+        fprintf(stderr,"ECU 12 PID %02X NRC %02X\n",pid,negative);
         return 0;
     }
     if (n<0) return -1;
-    decoded=bd_decode_did(did,reply+3,(size_t)n-3,value);
-    if (trace_reads) {
-        fprintf(stderr,"RAW mono_ms=%llu ecu=%02X did=%04X payload=",
-                (unsigned long long)bd_mono_ms(),ecu,did);
-        for (i=3;i<(unsigned)n;++i) fprintf(stderr,"%02X",reply[i]);
-        if (decoded) fprintf(stderr," decoded=%.6f\n",*value);
-        else fprintf(stderr," unavailable%s\n",did==0x4a49 && n==5 &&
-                     reply[3]==255 && reply[4]==255 ?
-                     " reason=ambiguous-FFFF" : " reason=invalid-or-out-of-range");
-    }
+    decoded=bd_decode_obd(pid,reply+2,(size_t)n-2,value);
+    trace_reply(0x12,"pid",pid,reply+2,(unsigned)n-2,decoded,*value);
     return decoded;
+}
+
+static int read_engine(int fd, struct engine *e, unsigned slot, double *value) {
+    static const unsigned char row_at[SLOTS]={0,1,2,3,4,0,5,6,7}; /* the row leaves the gearbox out */
+    const struct dme_signal_slot *own=e->row ? &e->row->slot[row_at[slot]] : 0;
+    const unsigned pid=pids[slot];
+    int result;
+    if (!(e->refused & (1u<<slot)) && (!own || own->present)) {
+        const unsigned did=own ? own->did : dids[slot];
+        const unsigned char request[]={0x22,(unsigned char)(did>>8),(unsigned char)did};
+        const unsigned char prefix[]={0x62,(unsigned char)(did>>8),(unsigned char)did};
+        unsigned char reply[4094];
+        unsigned negative;
+        const int n=exchange(fd,0x12,request,3,prefix,3,reply,sizeof reply,500,&negative);
+        if (n==-1) return -1;
+        e->awake=1;
+        if (n==-2) {
+            fprintf(stderr,"ECU 12 DID %04X NRC %02X\n",did,negative);
+            if (uds_refused_for_good(negative)) e->refused|=1u<<slot;
+        } else {
+            const int decoded=own ? bd_decode_scaled(own->width,own->is_signed,reply+3,(size_t)n-3,own->mul,own->div,
+                                                     own->add,own->lo,own->hi,value)
+                                  : bd_decode_did(did,reply+3,(size_t)n-3,value);
+            trace_reply(0x12,"did",did,reply+3,(unsigned)n-3,decoded,*value);
+            if (decoded) return 1;
+        }
+    }
+    if (!pid) return 0;
+    result=pid_listed(fd,e,pid);
+    if (result<=0) return result;
+    result=read_pid(fd,pid,value);
+    if (result>=0) e->awake=1;
+    return result;
+}
+
+/* egs_state.h picks the request. engine_replied: the engine computer answered since the previous call. */
+static int read_transmission(int fd, struct egs_state *egs, int engine_replied, double *value) {
+    for (;;) {
+        const unsigned did=egs_did(egs);
+        const unsigned char request[]={0x22,(unsigned char)(did>>8),(unsigned char)did};
+        const unsigned char prefix[]={0x62,(unsigned char)(did>>8),(unsigned char)did};
+        unsigned char reply[4094];
+        unsigned negative;
+        int result;
+        const int n=exchange(fd,EGS_ECU,request,3,prefix,3,reply,sizeof reply,500,&negative);
+        if (n==-1) {
+            egs_no_reply(egs,engine_replied,bd_mono_ms());
+            return -1;
+        }
+        if (n==-2) fprintf(stderr,"ECU 18 DID %04X NRC %02X\n",did,negative);
+        result=egs_reply(egs,reply+3,n<3 ? 0 : (size_t)n-3,negative,value);
+        if (n>=3 && did!=EGS_INDEX_DID)
+            trace_reply(EGS_ECU,"did",did,reply+3,(unsigned)n-3,result==EGS_CELSIUS,*value);
+        if (result!=EGS_ASK_NEXT) return result==EGS_CELSIUS;
+    }
 }
 
 static int send_frame(int sock, struct sockaddr_in *dest, bd_frame *f, uint64_t *observed) {
@@ -985,13 +1136,17 @@ int main(int argc, char **argv) {
     const unsigned minimum_idle_ms = 3;
     /* Each slow signal has its own deadline. Stagger temperature reads
      * after the first scan so they do not delay the fast gauges together. */
-    const unsigned dids[] = {0x4201,0x4205,0x5889,0x4a49,0x580f,0xda12,0x56d7,0x586f,0x4300};
-    const unsigned periods[] = {1000,0,0,0,2000,2000,0,0,2000};
-    const unsigned first_delay[] = {900,0,0,0,500,1150,0,0,1700};
-    uint64_t due[sizeof dids/sizeof dids[0]] = {0};
-    uint64_t failed_until[sizeof dids/sizeof dids[0]] = {0};
+    const unsigned periods[SLOTS] = {1000,0,0,0,2000,2000,0,0,2000};
+    const unsigned first_delay[SLOTS] = {900,0,0,0,500,1150,0,0,1700};
+    uint64_t due[SLOTS] = {0};
+    uint64_t failed_until[SLOTS] = {0};
+    struct engine engine;
+    struct egs_state egs;
+    int engine_replied = 0; /* the engine computer answered since the last gearbox request */
     uint64_t lease_until=0, retry_at=0;
     int scanned=0;
+    memset(&engine,0,sizeof engine);
+    memset(&egs,0,sizeof egs);
     gateway_search_init(&search);
     for (i = 1; i < (unsigned)argc; ++i) {
         option = (int)i;
@@ -1033,6 +1188,7 @@ int main(int argc, char **argv) {
             for (i=0;i<BD_COUNT;++i) observed[i]=bd_mono_ms();
         } else {
             int full_scan = session ? !scanned : gw < 0;
+            int identified = 0;
             if (gw < 0 && start >= retry_at) {
                 if (session) lock=reserve_gateway();
                 if (!session || lock>=0) {
@@ -1045,10 +1201,14 @@ int main(int argc, char **argv) {
                     else if (gateway_search_after_failure(&search,host,port)) retry_at=0;
                 }
             }
-            for (i=0; gw >= 0 && i < sizeof dids / sizeof dids[0] && running; ++i) {
+            if (gw >= 0 && (identified=identify_engine(gw,&engine)) < 0) {
+                release_gateway(&gw,&lock);
+                if (session) retry_at=bd_mono_ms()+DIAGNOSTIC_RETRY_MS;
+            }
+            for (i=0; gw >= 0 && identified && i < SLOTS && running; ++i) {
                 double v = 0;
                 int rc;
-                if (no_trans && dids[i] == 0xda12) continue;
+                if (i == TRANS_SLOT && (no_trans || !egs_due(&egs,start))) continue;
                 if (session && start < failed_until[i]) continue;
                 if (!full_scan && periods[i] && start < due[i]) continue;
                 if (full_scan) due[i]=start+first_delay[i];
@@ -1057,7 +1217,13 @@ int main(int argc, char **argv) {
                     if (due[i]<=start) due[i]=start+periods[i];
                 }
                 if (i != 0) f.valid &= ~(1u << (i-1));
-                rc = read_did(gw, dids[i] == 0xda12 ? 0x18 : 0x12, dids[i], &v);
+                if (i == TRANS_SLOT) {
+                    rc = read_transmission(gw,&egs,engine_replied,&v);
+                    engine_replied = 0;
+                } else {
+                    rc = read_engine(gw,&engine,i,&v);
+                    if (rc > 0) engine_replied = 1;
+                }
                 if (rc < 0) {
                     release_gateway(&gw,&lock);
                     if (session) {
@@ -1083,7 +1249,7 @@ int main(int argc, char **argv) {
                 f.value[i-1]=v; observed[i-1]=bd_mono_ms(); f.valid |= 1u << (i-1);
             }
             if (gw>=0) {
-                scanned=1;
+                if (identified) scanned=1;
                 if (session && gateway_should_yield(lock,bd_mono_ms(),lease_until)) {
                     release_gateway(&gw,&lock);
                     retry_at=bd_mono_ms()+DIAGNOSTIC_YIELD_MS;
