@@ -186,6 +186,18 @@ You need Docker and the `entrynav2-tc:4.7` build image. The build uses a copy of
 the car's system in a Docker volume, `entrynav2-rootfs` by default. Set
 `HU_ROOTFS` to use another volume. Keep the car's system files outside Git.
 
+Without that image, Ubuntu 12.10's `g++-4.7-arm-linux-gnueabihf` works too: version 4.7.2-1ubuntu1cross1.70 with eglibc
+2.15, from [old-releases.ubuntu.com](https://old-releases.ubuntu.com/ubuntu/). Built with it, the iDriveDeck v0.8.1
+source gives the same code as the released programs:
+
+```sh
+make arm ARM_CC=arm-linux-gnueabihf-gcc-4.7 ARM_CXX=arm-linux-gnueabihf-g++-4.7 SYSROOT=FOLDER
+```
+
+`FOLDER` holds the system libraries in `lib` and `usr/lib`, and BMW's two framework libraries in `opt/hmi/lib`. The
+linker needs those two only for the names they define, so stand-ins with the same names are enough for a build. They
+don't replace a test on the head unit.
+
 | Command | What it does |
 |---|---|
 | `make test` | The PC tests: the decoders, and each worker against a simulated gateway (Linux or WSL) |
