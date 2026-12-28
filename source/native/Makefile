@@ -71,6 +71,10 @@ build/test-f150: tests/test_f150.c src/common/f150_table.h src/common/dme_signal
 build/test-egs-state: tests/test_egs_state.c $(CORE) $(HEADERS) | build
 	$(CC) $(CFLAGS) -Isrc/common $(filter %.c,$^) -lm -o $@
 
+# The decoders for ../tools/test_check_car.py.
+build/gauge_core.so: $(CORE) $(HEADERS) | build
+	$(CC) $(CFLAGS) -shared -fPIC -Isrc/common $(filter %.c,$^) -lm -o $@
+
 build/test-most: tests/test_most.c $(MOST) $(FAKE_DSI) $(MOST_HEADERS) | build
 	$(CC) $(CFLAGS) -pthread -DMOST_HOST -Isrc/common -Itests $(filter %.c,$^) -o $@
 
@@ -164,7 +168,7 @@ check-reap:
 	@for f in src/plugins/*.cpp; do w=$$(grep -c 'waitpid' $$f); e=$$(grep -c 'ESRCH' $$f); \
 	  [ $$w -le $$e ] || { echo "$$f: waitpid without an ESRCH check (see reap() in shift_deck.cpp)"; exit 1; }; done
 
-test: check-reap build/xdrive-control build/boost-deck build/shift-deck build/mhd-maps build/engine-codes build/test-core build/test-core-locale build/test-most build/test-diag-link build/bootmod3 build/exhaust-flap build/beamer build/road-jet build/test-launch-timer test-launch-records build/test-boost-preferences build/test-warm-progress build/warmdeck-collector build/mgflasher build/hybriddeck-collector build/test-f150 build/test-egs-state
+test: check-reap build/xdrive-control build/boost-deck build/shift-deck build/mhd-maps build/engine-codes build/test-core build/test-core-locale build/test-most build/test-diag-link build/bootmod3 build/exhaust-flap build/beamer build/road-jet build/test-launch-timer test-launch-records build/test-boost-preferences build/test-warm-progress build/warmdeck-collector build/mgflasher build/hybriddeck-collector build/test-f150 build/test-egs-state build/gauge_core.so
 	./build/test-surface-stream
 	./build/test-surface-themes
 	./build/test-warm-progress
@@ -183,6 +187,7 @@ test: check-reap build/xdrive-control build/boost-deck build/shift-deck build/mh
 	$(PYTHON) -B tests/test_oneshot_most.py
 	$(PYTHON) -B tests/test_transport.py
 	$(PYTHON) -B tests/test_f56.py
+	$(PYTHON) -B ../tools/test_check_car.py
 	$(MAKE) test-plugins
 
 
