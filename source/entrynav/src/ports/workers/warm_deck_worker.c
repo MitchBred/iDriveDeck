@@ -3,6 +3,7 @@
 #include "gauge_coexistence.h"
 #include "gauge_core.h"
 #include "egs_state.h"
+#include "most_link.h"
 #include "warm_frame.h"
 #include <poll.h>
 #include <stdlib.h>
@@ -72,7 +73,8 @@ int main(int argc, char **argv) {
     memset(&egs,0,sizeof egs);
     diag_link_signals();
     diag_link_init(&link,&cfg);
-    while (diag_running && getppid()==parent && (!cycles || count<cycles)) {
+    diag_link_allow_most(&link);
+    while (diag_running && !most_lost() && getppid()==parent && (!cycles || count<cycles)) {
         if (diag_link_up(&link)) {
             for (unsigned reads=0;reads<WARM_COUNT && diag_running;++reads) {
                 const unsigned signal=next;
@@ -104,5 +106,5 @@ int main(int argc, char **argv) {
     }
     diag_link_close(&link);
     close(socket_fd);
-    return 0;
+    return most_end();
 }

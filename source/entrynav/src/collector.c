@@ -2,6 +2,7 @@
 #include "gauge_core.h"
 #include "diagnostic_lease.h"
 #include "paths.h"
+#include "ports/most_link.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -65,10 +66,10 @@ static int connect_gw(const char *host, unsigned port) {
 }
 
 /* The fixed callers below supply the UDS service, target, and response prefix. */
-static int exchange(int fd, unsigned ecu, const unsigned char *uds, unsigned uds_size,
-                    const unsigned char *prefix, unsigned prefix_size,
-                    unsigned char *reply, unsigned reply_size, unsigned timeout_ms,
-                    unsigned *negative) {
+static int hsfz_exchange(int fd, unsigned ecu, const unsigned char *uds, unsigned uds_size,
+                         const unsigned char *prefix, unsigned prefix_size,
+                         unsigned char *reply, unsigned reply_size, unsigned timeout_ms,
+                         unsigned *negative) {
     /* HSFZ header (length, control 1, tester F4, target) and up to 64 UDS bytes; BM3's longest request is 11. */
     unsigned char request[8+64] = {0,0,0,0,0,1,0xf4,0};
     unsigned char header[6], body[4096];
@@ -271,13 +272,48 @@ static inline int gateway_search_after_failure(struct gateway_search *search, ch
 }
 #endif
 
+/* ---- the gauges and Engine Fault Codes: MOST when the gateway gives nothing ---- */
+#if defined(BM3_MAPS_ONLY) || defined(MHD_MAPS_ONLY) || defined(GATEWAY_TOOL)
+#define exchange hsfz_exchange
+#else
+static int exchange(int fd, unsigned ecu, const unsigned char *uds, unsigned uds_size,
+                    const unsigned char *prefix, unsigned prefix_size,
+                    unsigned char *reply, unsigned reply_size, unsigned timeout_ms,
+                    unsigned *negative) {
+    int n;
+    if (most_active())
+        return most_exchange(ecu,uds,uds_size,prefix,prefix_size,reply,reply_size,timeout_ms,negative);
+    n=hsfz_exchange(fd,ecu,uds,uds_size,prefix,prefix_size,reply,reply_size,timeout_ms,negative);
+    most_ethernet_result(n!=-1);
+    return n;
+}
+
+static int gateway_answers(int fd) {
+    const unsigned char request[]={0x01,0x00}, prefix[]={0x41,0x00};
+    unsigned char reply[16];
+    unsigned negative;
+    return exchange(fd,0x12,request,2,prefix,2,reply,sizeof reply,500,&negative)!=-1;
+}
+
+/* A connection to host or to where the gateway moved. After `tries` failures in a row it is one that stands for MOST,
+ * if the engine computer answers there. -1 when there is neither. */
+static int connect_car(struct gateway_search *search, char *host, unsigned port, unsigned tries) {
+    int fd;
+    if (most_active()) return most_descriptor();
+    fd=connect_gw(host,port);
+    if (fd>=0) search->failures=0;
+    else if (!most_remembered() && gateway_search_after_failure(search,host,port)) fd=connect_gw(host,port);
+    return most_route(fd,tries,gateway_answers);
+}
+#endif
+
 #ifdef ENGINE_CODES_ONLY
 /* engine-codes: the DME's fault memory, for the Engine Fault Codes app. It prints a header line, then one line per
  * code, "XXXXXX  status SS", which the app pages through and describes (src/dme_descriptions.h).
  *   engine-codes --host IPv4 --codes   reads the codes; only reads
  *   engine-codes --host IPv4 --clear   clears the fault memory (UDS 14 FF FF FF), then reads the codes again
  * --search-dev, --search-port and --gateway-file are for the tests, as in the other workers. */
-static void fault_codes(int fd, int clear) {
+static void fault_codes(int *gw, int clear) {
     /* Fault, pending, confirmed, failed since clear, or warning requested.
      * Bits 0x10 and 0x40 only report incomplete tests. */
     enum { fault_status = 0xaf };
@@ -286,7 +322,7 @@ static void fault_codes(int fd, int clear) {
     unsigned char reply[4094];
     unsigned negative;
     unsigned supported_fault_status;
-    int n, i, count=0, shown=0;
+    int fd=*gw, n, i, count=0, shown=0;
     if (fd<0) { puts("Diagnostic gateway unavailable"); return; }
     if (clear) {
         n=exchange(fd,0x12,clear_request,4,clear_reply,1,reply,sizeof reply,8000,&negative);
@@ -310,6 +346,10 @@ static void fault_codes(int fd, int clear) {
         }
     }
     n=exchange(fd,0x12,read_request,3,read_reply,2,reply,sizeof reply,1800,&negative);
+    if (n==-1 && !clear && !most_active()) {
+        *gw=fd=most_route(fd,1,gateway_answers);
+        if (most_active()) n=exchange(fd,0x12,read_request,3,read_reply,2,reply,sizeof reply,1800,&negative);
+    }
     if (n==-2) { printf("Read rejected (NRC %02X)\n",negative); return; }
     if (n<3 || (n-3)%4!=0) { puts(clear ? "Clear acknowledged; recheck unavailable" : "No valid code response"); return; }
     supported_fault_status=reply[2] & fault_status;
@@ -358,13 +398,14 @@ int main(int argc, char **argv) {
                                : "Could not reserve the diagnostics connection");
         return 0;
     }
-    gw=connect_gw(host,port);
-    if (gw<0) {
-        search.failures=GATEWAY_SEARCH_FAILURES-1; /* a one-shot run searches at once */
-        if (gateway_search_after_failure(&search,host,port)) gw=connect_gw(host,port);
-    }
-    fault_codes(gw,mode==2);
+    most_set_running(&running);
+    search.failures=GATEWAY_SEARCH_FAILURES-1; /* a one-shot run searches at once */
+    gw=connect_car(&search,host,port,1);
+    /* Where MOST was the way before, ask first: a clear that got no reply is not sent a second time. */
+    if (gw>=0 && most_remembered() && !most_active() && !gateway_answers(gw)) gw=most_route(gw,1,gateway_answers);
+    fault_codes(&gw,mode==2);
     release_gateway(&gw,&lock);
+    most_close();
     return 0;
 }
 #elif defined(BM3_MAPS_ONLY)
@@ -811,21 +852,20 @@ int main(int argc, char **argv) {
     dest.sin_family=AF_INET;
     dest.sin_port=htons((uint16_t)udp_port);
     inet_pton(AF_INET,"127.0.0.1",&dest.sin_addr);
-    while (running && getppid()==parent && (!cycles || count<cycles)) {
+    most_set_running(&running);
+    while (running && !most_lost() && getppid()==parent && (!cycles || count<cycles)) {
         struct drive_frame f;
         int rpm=-1,kph=-1;
         uint64_t start=bd_mono_ms(), elapsed;
         if (fd<0 && start>=retry_at) {
             lock=reserve_gateway();
             if (lock>=0) {
-                fd=connect_gw(host,port);
+                fd=connect_car(&search,host,port,GATEWAY_SEARCH_FAILURES);
                 if (fd<0) {
                     release_gateway(&fd,&lock);
                     retry_at=bd_mono_ms()+DIAGNOSTIC_RETRY_MS;
-                    if (gateway_search_after_failure(&search,host,port)) retry_at=0;
                 } else {
                     lease_until=bd_mono_ms()+DIAGNOSTIC_LEASE_MS;
-                    search.failures=0;
                     speed_due=0; /* a new connection reads the speed at once */
                 }
             }
@@ -857,7 +897,7 @@ int main(int argc, char **argv) {
     }
     release_gateway(&fd,&lock);
     close(sock);
-    return 0;
+    return most_end();
 }
 #elif defined(GATEWAY_TOOL)
 /* ena-gateway: finds the diagnostic gateway from the head unit and checks the route to it, for setup.sh.
@@ -870,7 +910,9 @@ int main(int argc, char **argv) {
  *     goes: the gateway then answers only on that network. Seen on an F20 on 15 November 2026.
  *     --to sends to one address instead and accepts any responder, for tests.
  *   ena-gateway check --host IPv4 [--port 6801]
- *     Reads OBD 01 00 (the DME's supported PIDs) through the gateway. It only reads. Exit 0 on a positive reply. */
+ *     Reads OBD 01 00 (the DME's supported PIDs) through the gateway. It only reads. Exit 0 on a positive reply.
+ *   ena-gateway most
+ *     The same over MOST, which the gauges and Engine Fault Codes use when the gateway gives nothing. */
 static int discover(const char *device, const char *to, unsigned port, unsigned wait_ms) {
     char found[MAX_GATEWAYS][INET_ADDRSTRLEN];
     int n = find_gateways(device, to, port, wait_ms, found, MAX_GATEWAYS), i;
@@ -900,13 +942,26 @@ static int check(const char *host, unsigned port) {
     return 1;
 }
 
+static int check_most(void) {
+    int lock = reserve_gateway(), opened, answers;
+    if (lock < 0) { puts("Diagnostics busy. Close BoostDeck or ShiftDeck and try again."); return 1; }
+    most_set_running(&running);
+    opened = most_open();
+    answers = opened && most_engine_answers();
+    most_close();
+    close(lock);
+    puts(answers ? "The DME replied to OBD 01 00 over MOST" :
+         opened ? "The DME did not answer over MOST" : "No connection to this head unit's MOST service");
+    return !answers;
+}
+
 int main(int argc, char **argv) {
     const char *host = 0, *to = 0, *device = "vbr0";
     unsigned port = 0, wait_ms = 1800;
     int discovering, i;
-    if (argc < 2 || (strcmp(argv[1], "discover") && strcmp(argv[1], "check"))) {
+    if (argc < 2 || (strcmp(argv[1], "discover") && strcmp(argv[1], "check") && (strcmp(argv[1], "most") || argc > 2))) {
         fprintf(stderr, "Usage: %s discover [--dev NAME | --to IPv4] [--port 6811] [--wait MS] | "
-                        "check --host IPv4 [--port 6801]\n", argv[0]);
+                        "check --host IPv4 [--port 6801] | most\n", argv[0]);
         return 2;
     }
     discovering = !strcmp(argv[1], "discover");
@@ -919,6 +974,7 @@ int main(int argc, char **argv) {
         else { fprintf(stderr, "Unknown argument: %s\n", argv[i]); return 2; }
     }
     signal(SIGINT, stop); signal(SIGTERM, stop); signal(SIGPIPE, SIG_IGN);
+    if (!strcmp(argv[1], "most")) return check_most();
     if (discovering) return discover(device, to, port ? port : 6811, wait_ms);
     if (!host) { fprintf(stderr, "check needs --host\n"); return 2; }
     return check(host, port ? port : 6801);
@@ -1175,7 +1231,8 @@ int main(int argc, char **argv) {
     memset(&f,0,sizeof f); f.demo=(unsigned)demo;
     fprintf(stderr, "%s: 2016 340i candidate profile; validate against ISTA/logger.\n",
         demo ? "DEMO / NO VEHICLE CONNECTION" : "READ ONLY / HSFZ");
-    while (running && (!cycles || count < cycles) && (!session || getppid() == parent)) {
+    most_set_running(&running);
+    while (running && !most_lost() && (!cycles || count < cycles) && (!session || getppid() == parent)) {
         uint64_t start = bd_mono_ms();
         f.seq++;
         if (demo) {
@@ -1192,13 +1249,11 @@ int main(int argc, char **argv) {
             if (gw < 0 && start >= retry_at) {
                 if (session) lock=reserve_gateway();
                 if (!session || lock>=0) {
-                    gw=connect_gw(host,port);
+                    gw=connect_car(&search,host,port,GATEWAY_SEARCH_FAILURES);
                     if (gw<0 && session) {
                         release_gateway(&gw,&lock);
                         retry_at=bd_mono_ms()+DIAGNOSTIC_RETRY_MS;
                     } else if (session) lease_until=bd_mono_ms()+DIAGNOSTIC_LEASE_MS;
-                    if (gw>=0) search.failures=0;
-                    else if (gateway_search_after_failure(&search,host,port)) retry_at=0;
                 }
             }
             if (gw >= 0 && (identified=identify_engine(gw,&engine)) < 0) {
@@ -1268,6 +1323,6 @@ int main(int argc, char **argv) {
     }
     release_gateway(&gw,&lock);
     close(sock);
-    return 0;
+    return most_end();
 }
 #endif

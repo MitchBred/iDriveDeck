@@ -61,7 +61,7 @@ static inline int worker_spawn_attr(posix_spawnattr_t* attr) {
 // Start a worker with stdin and stderr on /dev/null and stdout on output (or /dev/null). -1 if it could not start.
 static inline pid_t launch(const char *const *args,int output) {
     pid_t child=-1;
-    char library_path[] = "LD_LIBRARY_PATH=/lib:/usr/lib";
+    char library_path[] = "LD_LIBRARY_PATH=/lib:/usr/lib:/usr/local/lib"; // the MOST library is in the last one
     char *environment[] = {library_path, 0};
     posix_spawnattr_t attr;
     int error = worker_spawn_attr(&attr);
