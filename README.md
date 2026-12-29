@@ -32,7 +32,7 @@ The available apps include BoostDeck, ShiftDeck, WarmDeck, LaunchDeck, HybridDec
 
 ## MINI F56
 
-F56s came with several head units, and iDriveDeck runs on two of them: EntryNav2, and NBT Evo with ID5 or ID6. [MINI F56](source/docs/MINI-F56.md) shows how to tell them apart and includes a read-only check to run from a laptop. The source now also covers a manual gearbox, the automatic gearboxes in WarmDeck, and the F56's engines on EntryNav2. The downloads get this with the next release. No owner has confirmed the readings on an F56 yet.
+F56s came with several head units, and iDriveDeck runs on two of them: EntryNav2, and NBT Evo with ID5 or ID6. [MINI F56](source/docs/MINI-F56.md) shows how to tell them apart and includes a read-only check to run from a laptop. The source now also covers a manual gearbox and the automatic gearboxes in WarmDeck. On EntryNav2 it adds the F56's engines and a way to read the car without the ENET cable. The downloads get this with the next release. No owner has confirmed the readings on an F56 yet.
 
 ## Replacing older apps and future updates
 

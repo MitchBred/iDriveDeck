@@ -2,7 +2,7 @@
 
 iDriveDeck can run on a MINI F56 that has a supported head unit. The head unit decides this, not the engine. The apps know the F56's engines and gearboxes, including the manual one, but no F56 owner has confirmed the readings yet. The [car check](#check-the-car-from-a-laptop) shows within a minute what a particular car answers.
 
-The v0.8.1 downloads have only part of this: BoostDeck on NBT Evo reads the engine and the automatic gearboxes. The rest is in the source and comes with the next release: support for the manual gearbox, WarmDeck's gearbox reading, and BoostDeck's engine and gearbox readings on EntryNav2.
+The v0.8.1 downloads have only part of this: BoostDeck on NBT Evo reads the engine and the automatic gearboxes. The rest is in the source and comes with the next release: support for the manual gearbox, WarmDeck's gearbox reading, and on EntryNav2 BoostDeck's engine and gearbox readings and a [second way to reach the car](#on-entrynav2).
 
 With v0.8.1 on NBT Evo and a manual gearbox, BoostDeck pauses for up to a second at a time, because it waits for a gearbox that isn't there. To avoid that, open **Settings → Configure gauges** in BoostDeck and change **Gauge 5** from **Trans temp** to another reading, such as **Oil temp**.
 
@@ -27,7 +27,11 @@ The map names come from [EntryNav2-Android-Auto](https://github.com/Jiraiya43/En
 
 The menus are built for the head unit software W2408C1R, Q2051B1R and C1643D1R. A Cooper SE F56 from 2022 [has W2408C1R](https://github.com/Jiraiya43/EntryNav2-Android-Auto/issues/431). For any other version the installer offers its reference menus, which haven't been checked against that version.
 
-The menus read the car through its diagnostic gateway, so the head unit must be able to reach it. In an [X1 F48](https://github.com/inotbarnacle/iDriveDeck/pull/364), a close relative of the F56, it couldn't while the ENET cable was plugged in, and nobody has tried it without the cable yet. If the installer finds no gateway, unplug the cable and open BoostDeck for half a minute. BoostDeck, ShiftDeck and Engine Fault Codes search for the gateway themselves and save its address for the other menus. The v0.8.1 menus don't: without an address from the installation, they stay blank.
+The v0.8.1 menus read the car over Ethernet only, through its diagnostic gateway. In a MINI that isn't enough. BoostDeck [got no readings that way](https://github.com/zerionz/iDriveDeck/pull/2) in an F57 with EntryNav2. In an F56 JCW, the head unit [can't rely on it without the ENET cable](https://github.com/cerary/MINI-EntryNav2-JCW-Gauge/pull/1). In an [X1 F48](https://github.com/inotbarnacle/iDriveDeck/pull/364), a close relative, it found no gateway with the cable plugged in.
+
+Both MINIs do answer over MOST, the network between the head unit and the rest of the car. [MINIStats](https://github.com/cerary/MINI-EntryNav2-MINIStats) reads the engine and the gearbox of that F56 this way. In the source, BoostDeck, ShiftDeck, WarmDeck, LaunchDeck and Engine Fault Codes now do the same [when the gateway gives nothing](MOST.md#entrynav2). The first readings then take a few seconds longer. After an installation, the installer says which of the two ways answered. So far this has only run against a simulated car.
+
+The tuning menus, HybridDeck, Road Jet, BEAMer and xDrive Control still need the gateway. If the installation didn't find it, BoostDeck, ShiftDeck and Engine Fault Codes search for it themselves and save its address for the other menus.
 
 ## Check the car from a laptop
 
@@ -118,5 +122,5 @@ The first-generation EntryNav is a different system, and nothing here applies to
 - That a manual car leaves gearbox requests unanswered.
 - How far the round frame reaches on an 800-pixel-wide screen and over the native EntryNav2 pages.
 - The layout of the head unit's software part list (`22 F101`), and the identification number of each head unit.
-- Whether an EntryNav2 in an F56 reaches the diagnostic gateway, with and without the ENET cable.
+- That the EntryNav2 menus read an F56 over MOST, as other projects do, and how often the readings refresh.
 - Whether the light module supports BEAMer. The car check reports what it answers. The one in the X1 F48, `0F19C0`, isn't supported.
