@@ -54,7 +54,8 @@ head unit IP and existing SSH password. The
 installer prefers an exact framework match and offers the reference
 builds for other firmware. Each archive still checks platform, storage,
 connector conflicts, and loader dependencies before installing. Previous
-managed menus are backed up before replacement.
+managed menus are backed up before replacement. Afterwards the installer says
+how the menus can reach the car: through its diagnostic gateway, over MOST or both.
 
 The W2408C1R, Q2051B1R and C1643D1R test builds passed ARM QEMU plugin-loader
 checks. Confirm menu loading and vehicle functions while parked.
