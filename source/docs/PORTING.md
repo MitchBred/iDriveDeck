@@ -6,7 +6,7 @@ A gauge can show `--` even when the menu works. A different ECU may reject a dia
 
 Record chassis, model year, engine family, DME and EGS identifiers if available, head-unit firmware, display resolution, and which readings work. Record whether ignition is on and whether the engine is off or idling. Keep the test parked. Use the diagnostic gateway IP and the computer's wired ENET IP from **Find car**. The SSH IP is a separate endpoint.
 
-`python3 tools/check_car.py --out car.json` collects most of this in one go over wired ENET, without SSH. It names the DME, EGS and DSC, tries every reading the dashboards use, and sends only read requests.
+`python3 tools/check_car.py --out car.json` collects most of this in one go over wired ENET, without SSH. It names the head unit, DME, EGS and DSC, tries every reading the dashboards use, and sends only read requests.
 
 For an HMI port, use the [build guide](BUILD.md) to check both framework fingerprints and display geometry. A working menu and a responsive tachometer or speed readout are useful control observations, but they do not validate a particular DME identifier.
 

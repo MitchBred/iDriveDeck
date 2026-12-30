@@ -46,7 +46,19 @@ CANDIDATES = (("Ambient pressure", "kPa", 0x4201, {2: (1 / 256, 0)}),
               ("Oil pressure, absolute", "kPa", 0x4436, {2: (1 / 10, 0)}),
               ("Coolant", "C", 0x4300, {1: (.75, -48), 2: (.1, -273.15)}),
               ("Gearbox temperature", "C", 0x4650, {1: (.75, -48)}))
-PART_KINDS = {1: "HWEL", 2: "HWAP", 3: "HWFR", 5: "CAFD", 6: "BTLD", 8: "SWFL", 9: "SWFF", 10: "SWPF", 12: "IBAD"}
+PART_KINDS = {1: "HWEL", 2: "HWAP", 3: "HWFR", 5: "CAFD", 6: "BTLD", 7: "FLSL", 8: "SWFL", 9: "SWFF", 10: "SWPF",
+              12: "IBAD"}
+# The hardware numbers (HWEL) of the head units, first and last of each series. They are in BMW's bulletin SIB 65 15 19
+# and in MINI's SIM 65 02 19, which is for model years 2014 to 2018. EntryNav2 isn't in them.
+HARDWARE = (("EntryNav, the first generation. The installer doesn't support it",
+             ((0x116C, 0x116C), (0x116E, 0x116E), (0x1170, 0x1170), (0x1703, 0x1709), (0x19F7, 0x19FC),
+              (0x2746, 0x2755))),
+            ("Original NBT. The installer doesn't support it",
+             ((0x0DF5, 0x0DF8), (0x0DFF, 0x0DFF), (0x1018, 0x101A), (0x1294, 0x1296), (0x18C2, 0x18C3),
+              (0x1A41, 0x1A45))),
+            ("NBT Evo. The installer supports it with ID5 or ID6",
+             ((0x22E3, 0x22E8), (0x2479, 0x247B), (0x26B9, 0x26BB), (0x2AB8, 0x2AB9), (0x2C14, 0x2C14),
+              (0x2FC2, 0x2FC5), (0x31DC, 0x31E1), (0x3A09, 0x3A0E))))
 
 
 def load_tables(folder=TABLES):
@@ -98,25 +110,30 @@ def decode_steering(data):
 def software_parts(data):
     """The part numbers in a reply to 22 F101, such as SWFL-00002720-007.039.008.
 
-    The list ends the reply, eight bytes each, and its length is in the third and fourth byte. That layout hasn't been
-    checked on a head unit, so a reply that doesn't fit it gives no numbers."""
-    count = int.from_bytes(data[2:4], "big")
-    if not count or len(data) < 4 + 8 * count:
-        return []
+    They end the reply, eight bytes each: the kind, the number, which starts with two zeros, and the version. What comes
+    before them is left out. It can name the workshop that programmed the car."""
     parts = []
-    for start in range(len(data) - 8 * count, len(data), 8):
-        kind, number, version = data[start], data[start + 1:start + 5], data[start + 5:start + 8]
+    while len(data) >= 8 and data[-8] and data[-7:-5] == b"\0\0":
+        kind, number, version = data[-8], data[-7:-3], data[-3:]
         name = PART_KINDS.get(kind, f"{kind:02X}")
-        parts.append(f"{name}-{number.hex().upper()}-" + ".".join(f"{v:03}" for v in version))
+        parts.insert(0, f"{name}-{number.hex().upper()}-" + ".".join(f"{v:03}" for v in version))
+        data = data[:-8]
     return parts
 
 
 def head_unit_name(parts):
-    """SWFL 2720 is the interface of an NBT Evo: version 1 is ID4 and version 7 is ID5 or ID6. See COMPATIBILITY.md."""
+    """SWFL 2720 is the interface of an NBT Evo: version 1 is ID4 and version 7 is ID5 or ID6. See COMPATIBILITY.md.
+    BTLD 34AC is the bootloader of EntryNav2. The other head units show by their hardware number."""
     for part in parts:
         if part.startswith("SWFL-00002720-"):
             return {"001": "NBT Evo with ID4. It needs an update to ID5 or ID6 first",
                     "007": "NBT Evo with ID5 or ID6. The installer supports it"}.get(part[14:17], "NBT Evo")
+        if part.startswith("BTLD-000034AC-"):
+            return "EntryNav2. The installer supports it"
+    for number in (int(part[5:13], 16) for part in parts if part.startswith("HWEL-")):
+        for name, series in HARDWARE:
+            if any(first <= number <= last for first, last in series):
+                return name
     return "not recognized. See MINI-F56.md for how to tell from the map name"
 
 
@@ -307,7 +324,7 @@ def text(report):
              "Brakes     " + computer(report["brakes"]),
              "Head unit  " + (head["type"] if head["answered"] else "no reply")]
     details = [f"index {head['index']}"] if "index" in head else []
-    details += [part for part in head["software"] if part.startswith(("HWEL", "SWFL-00002720"))]
+    details += [part for part in head["software"] if part.startswith(("HWEL", "BTLD", "SWFL-00002720"))]
     lines += [" " * 11 + detail for detail in details]
     lines += ["", f"{'Reading':<26}{'BMW request':<28}Standard request"]
     for reading in report["readings"]:

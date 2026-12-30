@@ -26,7 +26,7 @@
 
 ## Head unit choices
 
-Not sure which head unit the car has? With factory navigation, open **Navigation → OPTION → Navigation system version** in iDrive and look at the name of the map. **Way** means EntryNav2. **Evo** or **Live** means NBT Evo, which needs ID5 or ID6. The older EntryNav (**Route**) and the original NBT (**Next**) can't run iDriveDeck. A MINI F56 can have any of these. See [MINI F56](https://github.com/inotbarnacle/iDriveDeck/blob/main/source/docs/MINI-F56.md).
+Not sure which head unit the car has? With factory navigation, open **Navigation → OPTION → Navigation system version** in iDrive and look at the name of the map. **Way** means EntryNav2. **Evo** means NBT Evo, which needs ID5 or ID6. The older EntryNav (**Route**) and the original NBT (**Next**) can't run iDriveDeck. A MINI F56 can have any of these. See [MINI F56](https://github.com/inotbarnacle/iDriveDeck/blob/main/source/docs/MINI-F56.md).
 
 Select **NBT Evo** and **Install full-screen
 apps** to install the independent dashboards together. The full-screen

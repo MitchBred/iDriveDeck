@@ -21,6 +21,18 @@ VIN = b"WMWXR310X0T000000"
 WORKSHOP = "31303539"  # digits in the start of the head unit's part list, which names who programmed the car
 ENGINE = dict(F56_ENGINE, **{"010d": "00", "0142": "36b0", "22480b": "0800"})
 MANUAL = {"22f150": None, "22da12": None}  # no gearbox computer. The check waits four seconds for it
+# Parts that real head units named: a first EntryNav in a BMW 318i from 2017 (ulascansenturk/entrynav1-recon on GitHub)
+# and an EntryNav2 in a MINI Clubman from 2022 (issue 137 of Jiraiya43/EntryNav2-Android-Auto).
+ENTRYNAV = ("01000019f7040303", "070000246e820f01", "0600001aba820b01", "080000245c820b01", "0c0000246a820b03",
+            "0500000ded030f25")
+ENTRYNAV2 = ("0100005d1d020201", "0200004751ffffff", "06000034ac02a201", "0800003bb802a201", "0500001ef606390a")
+# The table in MINI's bulletin SIM 65 02 19, without the numbers for rear seat screens.
+BULLETIN = {
+    "^EntryNav, the first generation": """116C 116E 1703 1704 1705 1706 19F9 19FA 19FC 274C 274D 274E 274F 2750 2753 2754
+        1170 1707 1708 1709 19F7 19F8 19FB 2746 2747 2748 2749 274A 274B 2751 2752 2755""",
+    "^Original NBT": "DF5 DF6 DF7 DF8 DFF 1018 1019 101A 1294 1295 1296 18C2 18C3 1A41 1A42 1A43 1A44 1A45",
+    "^NBT Evo": """22E3 22E4 22E5 22E6 22E7 22E8 31DC 31DD 31DE 31DF 31E0 31E1 2479 247A 247B 26B9 26BA 26BB 2AB8 2AB9
+        2C14 2FC2 2FC3 2FC4 2FC5 3A09 3A0A 3A0B 3A0C 3A0D 3A0E"""}
 
 
 def part_list(*parts):
@@ -28,7 +40,7 @@ def part_list(*parts):
 
 
 def head_unit(version):
-    return {"22f150": "0f1e40", "22f101": part_list("0100000fa1010203", "0800002720" + version, "0500000fb1010101")}
+    return {"22f150": "0f1e40", "22f101": part_list("01000022e3010203", "0800002720" + version, "0500000fb1010101")}
 
 
 def f56(gearbox=F56_AUTOMATIC, **more):
@@ -169,6 +181,28 @@ class CheckCarTest(unittest.TestCase):
                          ["SWFL-00002720-007.039.008", "EE-00000001-001.002.003"])
         for broken in ("", "0101", "01010002" + "00" * 8, "0101ffff" + "00" * 40):
             self.assertEqual(check_car.software_parts(bytes.fromhex(broken)), [])
+
+    def test_real_part_lists(self):
+        for parts, first, expected in ((ENTRYNAV, "HWEL-000019F7-004.003.003", "^EntryNav, the first generation"),
+                                       (ENTRYNAV2, "HWEL-00005D1D-002.002.001", "^EntryNav2. The installer supports")):
+            names = check_car.software_parts(bytes.fromhex(part_list(*parts)))
+            self.assertEqual((len(names), names[0]), (len(parts), first))
+            self.assertRegex(check_car.head_unit_name(names), expected)
+
+    def test_hardware_numbers_are_those_of_the_bulletin(self):
+        expected = {int(number, 16): name for name, numbers in BULLETIN.items() for number in numbers.split()}
+        self.assertEqual(len(expected), 81)
+        names = {number: check_car.head_unit_name([f"HWEL-{number:08X}-001.002.003"]) for number in range(0x10000)}
+        self.assertEqual({number for number, name in names.items() if "not recognized" not in name}, set(expected))
+        for number, name in expected.items():
+            self.assertRegex(names[number], name)
+
+    def test_f56_with_the_first_entrynav(self):
+        computers = f56()
+        computers[0x63] = {"22f150": "0f1be0", "22f101": part_list(*ENTRYNAV)}
+        _, text = self.check(computers)
+        self.assertIn("Head unit  EntryNav, the first generation. The installer doesn't support it", text)
+        self.assertIn("HWEL-000019F7-004.003.003", text)
 
     def test_report_leaves_out_who_programmed_the_car(self):
         report, _ = self.check(f56())

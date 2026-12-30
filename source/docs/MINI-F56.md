@@ -8,20 +8,22 @@ With v0.8.1 on NBT Evo and a manual gearbox, BoostDeck pauses for up to a second
 
 ## Which head unit is it?
 
-F56s were built with several head units, and neither the year nor the screen size settles which one. On a car with factory navigation, the name of the map does. Open **Navigation**, press **OPTION** and scroll down to **Navigation system version**.
+F56s were built with several head units. On a car with factory navigation, the name of the map tells which one. Open **Navigation**, press **OPTION** and scroll down to **Navigation system version**.
 
-| Map name | Software code | Head unit | iDriveDeck |
-| --- | --- | --- | --- |
-| Road Map … **Route** | | EntryNav, the first generation | No |
-| Road Map … **Way** | | EntryNav2 | Yes. Choose **EntryNav2** in the installer |
-| Road Map … **Next** | `NBT_…` | Original NBT | No. See [Head units that need a port](#head-units-that-need-a-port) |
-| Road Map … **Evo** or **Live** | `NBTevo_…` | NBT Evo | Yes with ID5 or ID6. An NBT Evo that still runs ID4 needs an update to ID5 or ID6 first |
+| Map name | Option code | Built | Head unit | iDriveDeck |
+| --- | --- | --- | --- | --- |
+| Road Map … **Route** | 6UM | Until early 2017 | EntryNav, the first generation | No |
+| Road Map … **Way** | 6UM, later 609 or 6NP | From March 2017 | EntryNav2 | Yes. Choose **EntryNav2** in the installer |
+| Road Map … **Next** | 609 | Until about June 2016 | Original NBT, software `NBT_…` | No. See [Head units that need a port](#head-units-that-need-a-port) |
+| Road Map … **Evo** | 609 | From about July 2016 | NBT Evo, software `NBTevo_…` | Yes with ID5 or ID6. An NBT Evo that still runs ID4 needs an update to ID5 or ID6 first |
 
-Without factory navigation, use the car check. Over SSH, the installer's **Check compatibility** also names the head unit it finds, and changes nothing.
+The option code is in the car's equipment list, which a dealer or a VIN decoder can show. Together with the build month, it shows which head unit the car most likely left the factory with. Cars with 6FP, the radio without navigation, have the same head units as those with 6UM.
+
+The [car check](#check-the-car-from-a-laptop) names the head unit in any F56, with or without factory navigation. Over SSH, the installer's **Check compatibility** does that too, and changes nothing.
 
 Swapping the head unit or updating ID4 to ID5 or ID6 is work for a coding specialist and falls outside this project.
 
-The map names come from [EntryNav2-Android-Auto](https://github.com/Jiraiya43/EntryNav2-Android-Auto/blob/main/docs/COMPATIBILITY.md) and [nbt-aacp](https://github.com/valinet/nbt-aacp). Owners report F56s with EntryNav2 from 2019 and 2022 there, and F56s with an original NBT.
+The map names and option codes are in [MINI's bulletin SI M65 10 15](https://static.nhtsa.gov/odi/tsbs/2021/MC-10204665-9999.pdf). [SI M84 07 18](https://static.nhtsa.gov/odi/tsbs/2018/MC-10145375-9999.pdf) lists EntryNav2 in cars with 6UM or 6FP from March 1, 2017. MINI's bulletins give no date for the first NBT Evo in an F56. July 2016 is what an [accessory maker](https://pdf.ampire.de/ampire/LDS-Kompa-mini.pdf) uses. Owners report F56s with EntryNav2 from 2019 and 2022 in [EntryNav2-Android-Auto](https://github.com/Jiraiya43/EntryNav2-Android-Auto/blob/main/docs/COMPATIBILITY.md), and F56s with an original NBT in [nbt-aacp](https://github.com/valinet/nbt-aacp).
 
 ### On EntryNav2
 
@@ -59,7 +61,9 @@ WarmDeck: all readings available
 …
 ```
 
-Where both columns have a value, they should agree. The check recognizes an NBT Evo from its list of software parts. It doesn't recognize the other head units yet: it prints their identification number, which helps to add them.
+Where both columns have a value, they should agree.
+
+The check recognizes the head unit from its list of parts. It knows NBT Evo and EntryNav2 by their software. The first EntryNav and the original NBT show by their hardware number, which MINI lists in [bulletin SIM 65 02 19](https://static.nhtsa.gov/odi/tsbs/2019/MC-10165273-9999.pdf). A first EntryNav [in a BMW 318i](https://github.com/ulascansenturk/entrynav1-recon) answered this request with one of those numbers.
 
 The JSON file holds every request with its reply. It contains no VIN and leaves out the workshop details that a head unit stores. It is the most useful thing to attach to a report about an F56.
 
@@ -114,7 +118,7 @@ python3 tools/capture_headunit.py --head HEAD_IP --firmware NBT_O16255A --legacy
 
 Use the code shown in iDrive. The [Trio Collector](../tools/trio-collector/Quick%20Start.md) collects the same facts without the libraries themselves. Keep the libraries private: they are BMW's. The next steps are the comparison and build in [New firmware](BUILD.md#new-firmware), which need the licensed QNX toolchain, and a parked test on that head unit.
 
-The first-generation EntryNav is a different system, and nothing here applies to it.
+The first-generation EntryNav is a different system, and nothing here applies to it. People who study it [know no safe way yet](https://github.com/SimonRenggli1/entrynav1-carplay) to run software on it.
 
 ## Still to confirm on a car
 
